@@ -33,6 +33,9 @@ STATION_POINTS = {
     '連江縣東引鄉衛生所': [120.49086, 26.367274],
 }
 
+# 自費牙醫診所：依提供資料收錄（只放名稱、地址、電話）
+SUPPLEMENT = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'supplement.json'), encoding='utf-8'))
+
 regions = {}
 for code, county, region, _ in COUNTIES:
     d = json.load(open(f'{SRC}/{code}.json', encoding='utf-8'))
@@ -61,6 +64,11 @@ for code, county, region, _ in COUNTIES:
         st.pop('h', None)                       # 衛生所的看診時段是全所時段，不代表牙科
         if st['n'] in STATION_POINTS:
             st['p'], st['x'], st['osm'] = STATION_POINTS[st['n']], 0, True
+    listed = {digits(c['t']) for c in d['clinics']}
+    for s in SUPPLEMENT:
+        if s['county'] == county and digits(s['t']) not in listed:     # 日後進入健保名單就不重複收錄
+            d['clinics'].append({'n': s['n'], 'a': s['a'], 't': s['t'], 'd': s['d'], 'h': '', 'm': '', 'p': s['p'], 'x': s['x'], 'u': 1})
+    d['clinics'].sort(key=lambda c: (c['d'], c['n']))
     entry = {'code': code, 'county': county, 'estimated': bool(d.get('estimated')), 'clinics': d['clinics'], 'hospitals': d['hospitals']}
     if 'stations' in d:
         entry['stations'] = d['stations']
@@ -81,6 +89,6 @@ json.dump({'updated': UPDATED, 'counties': summary}, open(SITE + '/data/index.js
 json.dump({'updated': extra['updated'], 'care': extra['care']}, open(SITE + '/data/care.json', 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
 
 total = [sum(s['precision'][i] for s in summary) for i in range(4)]
-print('診所', sum(s['clinics'] for s in summary), '醫院', sum(s['hospitals'] for s in summary), '精度[相符,推估,道路,未定位]', total)
+print('診所（含補充收錄）', sum(s['clinics'] for s in summary), '醫院', sum(s['hospitals'] for s in summary), '精度[相符,推估,道路,未定位]', total)
 for s in summary:
     print(f"{s['county']} {s['clinics']}+{s['hospitals']} {s['precision']}{' 推估縣市' if s['estimated'] else ''}")
