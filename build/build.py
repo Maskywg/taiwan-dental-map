@@ -21,6 +21,8 @@ COUNTIES = [
     ('penghu', '澎湖縣', 'islands', 119), ('kinmen', '金門縣', 'islands', 119), ('lienchiang', '連江縣', 'islands', 119),
 ]
 OLD_NAMES = {'桃園縣': '桃園市'}
+# 沒有牙醫診所的縣市：另列健保登錄診療科別含牙科的衛生所
+STATION_COUNTIES = {'連江縣'}
 
 
 def county_of(addr):
@@ -64,6 +66,7 @@ def main():
         for c, rows in load_nhi(f'{dp}/hosp_{kind}/1.csv', lambda r: '牙' in r['診療科別']).items():
             for r in rows:
                 hospitals[c].append((kind, r))
+    stations = load_nhi(clinic_csv, lambda r: '衛生所' in r['醫事機構名稱'] and '牙' in r['診療科別'])
     for code, name, region, lon0 in COUNTIES:
         if only and code not in only:
             continue
@@ -86,6 +89,8 @@ def main():
                 'clinics': sorted((place(record(r), r['地址']) for r in cl), key=lambda c: (c['d'], c['n'])),
                 'hospitals': sorted((place(dict(record(r), level={'center': '醫學中心', 'region': '區域醫院', 'district': '地區醫院'}[k]), r['地址']) for k, r in hp),
                                     key=lambda c: (c['d'], c['n']))}
+        if name in STATION_COUNTIES:
+            data['stations'] = sorted((place(record(r), r['地址']) for r in stations.get(name, [])), key=lambda c: c['n'])
         json.dump(data, open(f'{out}/{code}.json', 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
         print(f'{name} 診所 {len(cl)} 醫院 {len(hp)} 門牌 {index.rows if index else 0} {dict(stat)} {time.time()-t0:.0f}s', flush=True)
 

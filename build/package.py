@@ -26,6 +26,13 @@ def osm_point(name):
     return hits[0] if len(hits) == 1 else None
 
 
+# 馬祖衛生所沒有門牌開放資料，位置取自開放街圖同一衛生所（2026-11-27 查詢）
+STATION_POINTS = {
+    '連江縣北竿鄉衛生所': [119.999454, 26.226114],
+    '連江縣莒光鄉東莒衛生所': [119.973045, 25.961118],
+    '連江縣東引鄉衛生所': [120.49086, 26.367274],
+}
+
 regions = {}
 for code, county, region, _ in COUNTIES:
     d = json.load(open(f'{SRC}/{code}.json', encoding='utf-8'))
@@ -50,7 +57,13 @@ for code, county, region, _ in COUNTIES:
             d['hospitals'].append({'n': old['n'], 'a': old['a'], 't': old['t'], 'd': old['d'], 'm': '', 'level': '分院',
                                    'p': old['p'], 'x': 0, 'osm': True, 'note': old['note'],
                                    'src': '醫院官網可見牙科' if old['ok'] else '花蓮縣衛生局幼兒塗氟院所名單（2026 年 2 月）列名'})
+    for st in d.get('stations', []):
+        st.pop('h', None)                       # 衛生所的看診時段是全所時段，不代表牙科
+        if st['n'] in STATION_POINTS:
+            st['p'], st['x'], st['osm'] = STATION_POINTS[st['n']], 0, True
     entry = {'code': code, 'county': county, 'estimated': bool(d.get('estimated')), 'clinics': d['clinics'], 'hospitals': d['hospitals']}
+    if 'stations' in d:
+        entry['stations'] = d['stations']
     regions.setdefault(region, []).append(entry)
 
 os.makedirs(SITE + '/data', exist_ok=True)

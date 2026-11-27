@@ -80,6 +80,7 @@
   .card a,.card .locate { font-size:12px; color:var(--blue); }
   .panel .card .locate { border:0; background:none; padding:0; margin-right:12px; cursor:pointer; font-weight:700; font-size:12px; color:var(--blue); }
   .tag { display:inline-block; font-size:11px; font-weight:700; border-radius:999px; padding:1px 8px; margin-top:4px; background:#d9f3e4; color:#136c43; }
+  .tag.warm { background:#ffe8d1; color:#8a4200; }
   .maplibregl-popup { z-index:4; }
   .maplibregl-popup-content { border-radius:14px; padding:14px; box-shadow:0 12px 34px rgba(23,35,59,.22); font-family:inherit; max-height:46vh; overflow:auto; }
   .pop h2 { font-size:16px; padding-right:14px; }
@@ -151,9 +152,9 @@
     <select id="slot" class="only-clinic" aria-label="看診時段" style="flex:0 0 88px"><option value="">時段不限</option><option value="0">上午</option><option value="1">下午</option><option value="2">晚上</option></select>
   </div>
   <div id="list"></div>
-  <details class="note"><summary>就診前請電話確認（資料說明）</summary>
+  <details class="note"><summary>僅列健保特約診所，不含自費診所；就診前請電話確認（資料說明）</summary>
     個人製作，非政府或健保署官方網站。資料整理日期 2026-11-27，不會自動更新。
-    診所與醫院名單：衛福部健保署「健保特約醫事機構」開放資料；診所為健保特約牙醫診所，不含自費診所與衛生所牙科。醫院為健保登錄診療科別含牙科者，有登錄不代表目前固定開診。看診時段為診所的健保登錄資料。
+    診所與醫院名單：衛福部健保署「健保特約醫事機構」開放資料；診所為健保特約牙醫診所，不含自費診所與衛生所牙科。馬祖（連江縣）沒有健保特約牙醫診所，另以橘色標示健保登錄診療科別含牙科的衛生所、藍綠色標示醫院，皆不計入診所數。醫院為健保登錄診療科別含牙科者，有登錄不代表目前固定開診。看診時段為診所的健保登錄資料。
     <span id="precision"></span>
     座標來源：各縣市政府門牌座標開放資料（授權依各資料集頁面）；南投縣、宜蘭縣、嘉義市、屏東縣以開放街圖道路位置與內政部國土測繪中心「查詢工商設施」門牌點位推估；部分醫院取自開放街圖同名院所。導航請以地址為準。
     各診所以相同方式呈現，排列順序不代表評比。
@@ -169,7 +170,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 const norm = s => s.normalize('NFKC').replace(/臺/g,'台').replace(/\s/g,'').replace(/(\d)段/g, (_,n) => '零一二三四五六七八九'[n] + '段');
 const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const state = { mode:'clinic', region:'', county:'', district:'' };
-let index = null, care = null, shown = [], scope = [], labels = [], carePins = [], popup, tilted = true, ready = false, seq = 0;
+let index = null, care = null, shown = [], scope = [], extras = [], labels = [], carePins = [], popup, tilted = true, ready = false, seq = 0;
 const cache = new Map();
 if (!window.maplibregl) { $('err').style.display = 'block'; throw new Error('maplibre not loaded'); }
 
@@ -201,6 +202,7 @@ function loadRegion(r) {
     for (const c of d.counties) for (const kind of ['clinics','hospitals']) for (const x of c[kind]) {
       x.county = c.county; x.estimated = c.estimated; x.hosp = kind === 'hospitals'; x.key = norm(x.n + x.a);
     }
+    for (const c of d.counties) for (const x of c.stations || []) { x.county = c.county; x.station = true; x.key = norm(x.n + x.a); }
     return d.counties;
   }).catch(e => { cache.delete(r); throw e; }));
   return cache.get(r);
@@ -247,14 +249,14 @@ function boundsOf(items) {
   const pts = items.filter(c => c.p).map(c => c.p); if (!pts.length) return null;
   const b = new maplibregl.LngLatBounds(); pts.forEach(p => b.extend(p)); return b;
 }
-function focusBounds(b, duration = 1400) {
+function focusBounds(b, duration = 1400, zoomBias = .2) {
   if (!b) return;
   const span = Math.max((b.getEast() - b.getWest()) * 101700, (b.getNorth() - b.getSouth()) * KY, 3000);
   hexSpan = Math.min(span, 330000);
   const top = Math.min(innerHeight * .24, WIDE.matches ? 130 : 170);
   const cam = map.cameraForBounds(b, { bearing:tilted ? -12 : 0, padding:{ top, bottom:sheetH() + 18, left:sideW() + 36, right:54 } });
   if (!cam) return;
-  const zoom = Math.min(15.2, cam.zoom + (tilted ? .2 : 0));
+  const zoom = Math.min(15.2, cam.zoom + (tilted ? zoomBias : 0));
   pillarZoomEnd = Math.max(zoom + .9, 11.2);
   map.setLayerZoomRange('pillar', 0, Math.min(14, pillarZoomEnd));
   map.setPaintProperty('pillar','fill-extrusion-opacity', ['interpolate',['linear'],['zoom'], zoom + .35, .8, pillarZoomEnd, 0]);
@@ -276,6 +278,8 @@ function drawLabels() {
     if (z >= 10.6) return;
     const counts = {}; shown.forEach(c => counts[c.county] = (counts[c.county] || 0) + 1);
     index.counties.filter(s => counts[s.county] && s.center).forEach(s => groups.set(s.county, { name:s.county, n:counts[s.county], p:s.center, go:() => pickCounty(s.county, s.region) }));
+    const matsu = extras.find(c => c.p && !c.station);
+    if (matsu) groups.set('連江縣', { name:'馬祖 醫院・衛生所', n:extras.length, p:matsu.p, go:() => pickCounty('連江縣', 'islands') });
   } else {
     if (state.district || z >= 12.6) return;
     const g = {}; shown.filter(c => c.p).forEach(c => (g[c.d] ||= []).push(c));
@@ -314,12 +318,12 @@ function popupAt(p, html) {
   popup = new maplibregl.Popup({ maxWidth:'290px', offset:12 }).setLngLat(p).setHTML(`<div class="pop">${html}</div>`).addTo(map);
 }
 function detail(c) {
-  const table = !c.hosp && c.h ? '<table><tr><th></th>' + [...DAYS].map(d => `<th>${d}</th>`).join('') + '</tr>' +
+  const table = !c.hosp && !c.station && c.h ? '<table><tr><th></th>' + [...DAYS].map(d => `<th>${d}</th>`).join('') + '</tr>' +
     ['上午','下午','晚上'].map((t,s) => `<tr><th>${t}</th>` + [...DAYS].map((_,d) => c.h[s*7+d] === '1' ? '<td class="y">●</td>' : '<td></td>').join('') + '</tr>').join('') + '</table>' : '';
-  const tag = c.hosp ? `<span class="tag">${esc(c.src || '健保登錄診療科別含牙科')}</span>` : '';
+  const tag = c.station ? '<span class="tag warm">衛生所・健保登錄診療科別含牙科</span>' : c.hosp ? `<span class="tag">${esc(c.src || '健保登錄診療科別含牙科')}</span>` : '';
   return `<h2>${esc(c.n)}</h2>${tag}<p>${esc(c.a)}</p>` + (c.t ? `<p>電話 ${telLink(c.t)}</p>` : '') + table +
-    (!c.hosp && !c.h ? '<p>未登錄看診時段</p>' : '') + (c.note ? `<p>${esc(c.note)}</p>` : '') + (c.m ? `<p>備註：${esc(c.m)}</p>` : '') +
-    (c.hosp ? '<p>牙科開診時段請向醫院查詢。</p>' : '') + precisionNote(c) + `<p>${mapLink(c)}</p>`;
+    (!c.hosp && !c.station && !c.h ? '<p>未登錄看診時段</p>' : '') + (c.note ? `<p>${esc(c.note)}</p>` : '') + (c.m ? `<p>備註：${esc(c.m)}</p>` : '') +
+    (c.station ? '<p>登錄有牙科不代表目前固定看診，前往前請先電話確認。</p>' : c.hosp ? '<p>牙科開診時段請向醫院查詢。</p>' : '') + precisionNote(c) + `<p>${mapLink(c)}</p>`;
 }
 function openItem(c) { if (c.p) popupAt(c.p, detail(c)); }
 function go(c) {
@@ -336,7 +340,14 @@ function renderList() {
   const box = $('list'); if (!box.classList.contains('on')) return;
   box.innerHTML = '';
   if (state.mode === 'care') return renderCare(box);
-  if (!shown.length) { box.innerHTML = '<p class="hint">沒有符合的結果，請放寬條件。</p>'; return; }
+  if (extras.length) {
+    box.insertAdjacentHTML('beforeend', '<p class="hint">馬祖（連江縣）沒有健保特約牙醫診所。以下醫院與衛生所另外列出，不計入診所數。</p>');
+    extras.forEach(c => {
+      const b = document.createElement('button'); b.className = 'item';
+      b.innerHTML = `<b>${esc(c.n)}</b><span>${c.station ? '衛生所' : '醫院'}・${esc(c.a)}</span>`; b.onclick = () => go(c); box.appendChild(b);
+    });
+  }
+  if (!shown.length) { if (!extras.length) box.insertAdjacentHTML('beforeend', '<p class="hint">沒有符合的結果，請放寬條件。</p>'); return; }
   shown.slice(0, listLimit).forEach(c => {
     const b = document.createElement('button'); b.className = 'item';
     b.innerHTML = `<b>${esc(c.n)}</b><span>${esc(c.a)}${c.p ? '' : '（尚未定位）'}</span>`; b.onclick = () => go(c); box.appendChild(b);
@@ -372,7 +383,7 @@ function renderCare(box) {
 function setVisibility() {
   const clinic = state.mode === 'clinic', hosp = state.mode === 'hosp';
   const set = (id, on) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-  ['pillar','glow','dot','name'].forEach(id => set(id, clinic));
+  ['pillar','glow','dot','name','matsu','matsuname'].forEach(id => set(id, clinic));
   ['hosp','hospmark','hospname'].forEach(id => set(id, hosp));
   document.querySelectorAll('.only-clinic').forEach(e => e.classList.toggle('hidden', !clinic));
   const isCare = state.mode === 'care';
@@ -383,11 +394,11 @@ function setVisibility() {
 function fillSelects(cs) {
   const cOpt = $('county'); cOpt.length = 0;
   cOpt.add(new Option(state.region ? `全${REGIONS[state.region]}` : '全部縣市', ''));
-  index.counties.filter(s => !state.region || s.region === state.region).forEach(s => cOpt.add(new Option(s.county, s.county)));
+  index.counties.filter(s => !state.region || s.region === state.region).forEach(s => cOpt.add(new Option(s.county === '連江縣' ? '連江縣（馬祖）' : s.county, s.county)));
   cOpt.value = state.county;
   const dOpt = $('district'); dOpt.length = 0; dOpt.add(new Option('鄉鎮市區', ''));
   const c = cs.find(x => x.county === state.county);
-  if (c) [...new Set([...c.clinics, ...c.hospitals].map(x => x.d))].filter(Boolean).sort((a,b) => a.localeCompare(b, 'zh-Hant')).forEach(d => dOpt.add(new Option(d, d)));
+  if (c) [...new Set([...c.clinics, ...c.hospitals, ...(c.stations || [])].map(x => x.d))].filter(Boolean).sort((a,b) => a.localeCompare(b, 'zh-Hant')).forEach(d => dOpt.add(new Option(d, d)));
   dOpt.value = state.district; dOpt.disabled = !c;
 }
 async function apply(move) {
@@ -419,11 +430,21 @@ async function apply(move) {
   shown = scope.filter(c => (!state.district || c.d === state.district) && (!q || c.key.includes(q)) &&
     ((day === '' && slot === '') || [0,1,2].some(s => (slot === '' || +slot === s) && [...DAYS].some((_,k) => (day === '' || +day === k) && c.h[s*7+k] === '1'))));
   shown.forEach((c,i) => c.i = i);
+  extras = [];
+  if (state.mode === 'clinic' && day === '' && slot === '') {
+    const matsu = cs.find(c => c.county === '連江縣' && (!state.county || state.county === c.county));
+    if (matsu) extras = [...matsu.hospitals, ...(matsu.stations || [])].filter(c => (!state.district || c.d === state.district) && (!q || c.key.includes(q)));
+    extras.forEach((c,i) => c.ei = i);
+  }
   listLimit = 100;
   const where = state.district ? state.county + state.district : state.county || (state.region ? REGIONS[state.region] : '台澎金馬');
   const filtered = shown.length !== scope.length;
   const what = state.mode === 'hosp' ? '家登記牙科的醫院' : '家健保特約牙醫診所';
   $('count').innerHTML = filtered ? `${esc(where)}符合條件 <em>${shown.length.toLocaleString()}</em> 家` : `${esc(where)}共 <em>${shown.length.toLocaleString()}</em> ${what}`;
+  if (state.county === '連江縣' && state.mode === 'clinic') {
+    const st = extras.filter(c => c.station).length;
+    $('count').innerHTML = `馬祖無牙醫診所・另列 <em>${extras.length - st}</em> 家醫院、<em>${st}</em> 間衛生所`;
+  }
   const chosen = state.county && cs.find(c => c.county === state.county);
   if (chosen && chosen.clinics.length && !chosen.clinics.some(c => c.p)) {
     $('count').insertAdjacentHTML('beforeend', '・地圖位置整理中，請看清單');
@@ -432,10 +453,11 @@ async function apply(move) {
   if (move) {
     /* 全台視角固定框住本島與澎湖；金門、馬祖請由「離島」查看 */
     const national = !state.region && !state.county && !state.district && !filtered;
-    focusBounds(national ? new maplibregl.LngLatBounds([119.45,21.95],[122.0,25.3]) : boundsOf(shown));
+    focusBounds(national ? new maplibregl.LngLatBounds([119.45,21.95],[122.0,25.3]) : boundsOf(shown.concat(extras)), 1400, !shown.length && extras.length ? (WIDE.matches ? 0 : -.35) : .2);
   }
   map.getSource(state.mode === 'hosp' ? 'hospitals' : 'clinics').setData(points(shown));
   if (state.mode === 'clinic') { map.getSource('hex').setData(hexes(shown)); growPillars(); }
+  map.getSource('matsu').setData({ type:'FeatureCollection', features:extras.filter(c => c.p).map(c => ({ type:'Feature', geometry:{type:'Point',coordinates:c.p}, properties:{ i:c.ei, n:c.n, st:!!c.station } })) });
   renderList();
   drawLabels();
 }
@@ -462,6 +484,7 @@ map.on('load', async () => {
   map.addSource('hex', { type:'geojson', data:empty });
   map.addSource('clinics', { type:'geojson', data:empty });
   map.addSource('hospitals', { type:'geojson', data:empty });
+  map.addSource('matsu', { type:'geojson', data:empty });
   map.addLayer({ id:'pillar', type:'fill-extrusion', source:'hex', paint:{
     'fill-extrusion-color':['interpolate',['linear'],['get','s'], 0,'#8fe6ee', .3,'#4f8df5', .65,'#8b5cf6', 1,'#ec4899'],
     'fill-extrusion-height':['get','h'], 'fill-extrusion-vertical-gradient':true, 'fill-extrusion-opacity':.8 } });
@@ -474,11 +497,16 @@ map.on('load', async () => {
     'fill-extrusion-color':'#d9ddf3', 'fill-extrusion-height':['coalesce',['get','render_height'],8], 'fill-extrusion-base':['coalesce',['get','render_min_height'],0], 'fill-extrusion-opacity':.65 } }, 'glow');
   const nameLayer = (id, source, minzoom) => map.addLayer({ id, type:'symbol', source, minzoom, layout:{ 'text-field':['get','n'], 'text-font':['Noto Sans Bold'], 'text-size':13, 'text-offset':[0,1], 'text-anchor':'top' },
     paint:{ 'text-color':'#17233b', 'text-halo-color':'#fff', 'text-halo-width':2 } });
-  nameLayer('name', 'clinics', 14.5); nameLayer('hospname', 'hospitals', 10.5);
+  map.addLayer({ id:'matsu', type:'circle', source:'matsu', paint:{ 'circle-radius':['interpolate',['linear'],['zoom'],6,5,10,8,16,13], 'circle-color':['case',['get','st'],'#e8760c','#0f8b8d'], 'circle-stroke-color':'#fff', 'circle-stroke-width':2 } });
+  nameLayer('name', 'clinics', 14.5); nameLayer('hospname', 'hospitals', 10.5); nameLayer('matsuname', 'matsu', 7.6);
 
   map.on('click', e => {
     const r = 9, layers = state.mode === 'hosp' ? ['hosp','hospname'] : state.mode === 'clinic' ? ['dot','name'] : [];
     if (!layers.length) return;
+    if (state.mode === 'clinic') {
+      const m = map.queryRenderedFeatures([[e.point.x-r,e.point.y-r],[e.point.x+r,e.point.y+r]], { layers:['matsu','matsuname'] });
+      if (m.length) { openItem(extras[m[0].properties.i]); return; }
+    }
     const f = map.queryRenderedFeatures([[e.point.x-r,e.point.y-r],[e.point.x+r,e.point.y+r]], { layers });
     if (!f.length) {
       const h = state.mode === 'clinic' && map.getZoom() < pillarZoomEnd && map.queryRenderedFeatures(e.point, { layers:['pillar'] });
@@ -488,7 +516,7 @@ map.on('load', async () => {
     if (state.mode === 'clinic' && map.getZoom() < 12.8) map.easeTo({ center:f[0].geometry.coordinates, zoom:Math.min(15, map.getZoom() + 3) });
     else openItem(shown[f[0].properties.i]);
   });
-  ['dot','hosp'].forEach(id => { map.on('mouseenter', id, () => map.getCanvas().style.cursor = 'pointer'); map.on('mouseleave', id, () => map.getCanvas().style.cursor = ''); });
+  ['dot','hosp','matsu'].forEach(id => { map.on('mouseenter', id, () => map.getCanvas().style.cursor = 'pointer'); map.on('mouseleave', id, () => map.getCanvas().style.cursor = ''); });
   map.on('moveend', drawLabels);
 
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
